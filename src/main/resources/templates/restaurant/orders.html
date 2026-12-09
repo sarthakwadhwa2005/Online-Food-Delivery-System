@@ -50,17 +50,6 @@
           <input type="hidden" name="restaurantId" th:value="${restaurant.restaurantId}"/>
           <button class="btn btn-success btn-sm">Accept Order</button>
         </form>
-        <!-- Update status if PREPARING -->
-        <form th:if="${order.status.name() == 'PREPARING'}" method="post"
-              th:action="@{/owner/order/{id}/status(id=${order.orderId})}"
-              style="display:flex;gap:.4rem">
-      <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}"/>
-          <input type="hidden" name="restaurantId" th:value="${restaurant.restaurantId}"/>
-          <select name="status" style="font-size:.82rem;padding:4px 8px">
-            <option th:each="s : ${statuses}" th:value="${s}" th:text="${s}"></option>
-          </select>
-          <button class="btn btn-primary btn-sm">Update</button>
-        </form>
       </div>
     </div>
   </div>

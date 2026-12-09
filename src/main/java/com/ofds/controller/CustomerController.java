@@ -9,6 +9,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.util.List;
 
@@ -60,18 +61,19 @@ public class CustomerController {
     }
 
     @PostMapping("/order/place")
-    @Transactional
     public String placeOrder(@RequestParam Long restaurantId,
-                             @RequestParam List<Long> itemIds,
-                             @RequestParam List<Integer> quantities,
+                             @RequestParam(required = false) List<Long> itemIds,
+                             @RequestParam(required = false) List<Integer> quantities,
                              @RequestParam PaymentMethod paymentMethod,
-                             @AuthenticationPrincipal UserDetails ud) {
+                             @AuthenticationPrincipal UserDetails ud,
+                             RedirectAttributes redirect) {
         try {
             Customer customer = getCustomer(ud);
             Order order = orderService.placeOrder(customer, restaurantId,
                     itemIds, quantities, paymentMethod, restaurantService);
-            return "redirect:/customer/order/" + order.getOrderId() + "?success=true";
-        } catch (Exception e) {
+            return "redirect:/payment/checkout/" + order.getOrderId();
+        } catch (IllegalArgumentException e) {
+            redirect.addFlashAttribute("cartError", e.getMessage());
             return "redirect:/customer/restaurant/" + restaurantId + "/menu?error=true";
         }
     }
@@ -87,7 +89,6 @@ public class CustomerController {
     }
 
     @PostMapping("/order/{id}/cancel")
-    @Transactional
     public String cancelOrder(@PathVariable Long id, @AuthenticationPrincipal UserDetails ud) {
         orderService.cancelOrder(orderService.getCustomerOrder(id, getCustomer(ud)).getOrderId());
         return "redirect:/customer/orders?cancelled=true";

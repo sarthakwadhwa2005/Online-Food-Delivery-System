@@ -1,8 +1,8 @@
 package com.ofds.controller;
 
 import com.ofds.model.*;
-import com.ofds.repository.OrderRepository;
 import com.ofds.repository.PaymentRepository;
+import com.ofds.pattern.observer.OrderNotifier;
 import com.ofds.service.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -12,16 +12,15 @@ import org.springframework.stereotype.Controller;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 
 /**
  * MockPaymentController simulates a real payment gateway experience:
  * 1. /payment/checkout  – Shows the payment page (card form / UPI / wallet)
  * 2. /payment/process   – AJAX endpoint that simulates processing delay + result
- * 3. /payment/confirm   – Final confirmation, updates order & payment in DB
  */
 @Controller
 @RequestMapping("/payment")
@@ -30,33 +29,45 @@ public class MockPaymentController {
     @Autowired private UserService userService;
     @Autowired private RestaurantService restaurantService;
     @Autowired private OrderService orderService;
-    @Autowired private OrderRepository orderRepository;
     @Autowired private PaymentRepository paymentRepository;
+    @Autowired private OrderNotifier orderNotifier;
+    @Autowired private PaymentSimulator paymentSimulator;
 
     /**
      * Step 1 – Build the order and redirect to checkout page.
      * Called when customer clicks "Proceed to Pay" on menu page.
      */
     @PostMapping("/checkout")
-    @Transactional
     public String checkout(@RequestParam Long restaurantId,
-                           @RequestParam List<Long> itemIds,
-                           @RequestParam List<Integer> quantities,
+                           @RequestParam(required = false) List<Long> itemIds,
+                           @RequestParam(required = false) List<Integer> quantities,
                            @RequestParam PaymentMethod paymentMethod,
                            @AuthenticationPrincipal UserDetails ud,
-                           Model model) {
+                           RedirectAttributes redirect) {
         try {
             Customer customer = userService.findCustomerByEmail(ud.getUsername()).orElseThrow();
             Order order = orderService.placeOrder(customer, restaurantId,
                     itemIds, quantities, paymentMethod, restaurantService);
 
-            model.addAttribute("order", order);
-            model.addAttribute("paymentMethod", paymentMethod);
-            model.addAttribute("customer", customer);
-            return "payment/checkout";
-        } catch (Exception e) {
+            return "redirect:/payment/checkout/" + order.getOrderId();
+        } catch (IllegalArgumentException e) {
+            redirect.addFlashAttribute("cartError", e.getMessage());
             return "redirect:/customer/restaurant/" + restaurantId + "/menu?error=true";
         }
+    }
+
+    @GetMapping("/checkout/{id}")
+    @Transactional(readOnly = true)
+    public String resumeCheckout(@PathVariable Long id, @AuthenticationPrincipal UserDetails ud, Model model) {
+        Customer customer = userService.findCustomerByEmail(ud.getUsername()).orElseThrow();
+        Order order = orderService.getCustomerOrder(id, customer);
+        if (order.getStatus() != OrderStatus.PLACED || order.getPayment() == null || order.getPayment().verifyPayment()) {
+            return "redirect:/customer/order/" + id;
+        }
+        model.addAttribute("order", order);
+        model.addAttribute("paymentMethod", order.getPayment().getMethod());
+        model.addAttribute("customer", customer);
+        return "payment/checkout";
     }
 
     /**
@@ -71,24 +82,12 @@ public class MockPaymentController {
             @RequestParam String cardOrUpiInput,
             @AuthenticationPrincipal UserDetails ud) {
 
-        // Simulate processing delay done client-side (JS handles the wait)
-        // Specific test inputs that always succeed or fail
-        boolean success;
-        String input = cardOrUpiInput.trim().replaceAll("\\s", "");
-
-        if (input.equals("0000000000000000") || input.equals("fail@upi")) {
-            success = false; // force failure for testing
-        } else if (input.startsWith("4") || input.contains("@") || input.length() >= 6) {
-            success = new Random().nextInt(10) > 0; // 90% success
-        } else {
-            success = false;
-        }
-
         Customer customer = userService.findCustomerByEmail(ud.getUsername()).orElseThrow();
+        orderService.lockOrder(orderId);
         Order order = orderService.getCustomerOrder(orderId, customer);
         Payment payment = order.getPayment();
 
-        if (payment == null || payment.getPaymentStatus() != PaymentStatus.PENDING) {
+        if (order.getStatus() != OrderStatus.PLACED || payment == null || payment.verifyPayment()) {
             return ResponseEntity.badRequest().body(Map.of(
                     "status", "failed",
                     "message", "Payment has already been processed or is unavailable.",
@@ -102,9 +101,11 @@ public class MockPaymentController {
                     "orderId", orderId));
         }
 
+        boolean success = paymentSimulator.succeeds(cardOrUpiInput);
         if (success) payment.makePayment();
         else payment.refundPayment();
         paymentRepository.save(payment);
+        if (success) orderNotifier.notifyObservers(order);
 
         return ResponseEntity.ok(Map.of(
             "status", success ? "success" : "failed",

@@ -65,7 +65,6 @@ public class AdminController {
         return "admin/orders";
     }
 
-    @Transactional
     @PostMapping("/orders/{orderId}/assign")
     public String assignDeliveryPartner(@PathVariable Long orderId, @RequestParam Long partnerId) {
         orderService.assignDeliveryPartner(orderId, partnerId);

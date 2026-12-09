@@ -35,7 +35,7 @@
                     th:text="${order.status}"></span></td>
           <td th:text="${order.deliveryPartner != null ? order.deliveryPartner.name : '—'}"></td>
           <td>
-            <form th:if="${order.status.name() == 'PREPARING' and order.deliveryPartner == null}"
+            <form th:if="${order.status.name() == 'PREPARING' and order.payment != null and order.payment.verifyPayment()}"
                   method="post" th:action="@{/admin/orders/{id}/assign(id=${order.orderId})}"
                   style="display:flex;gap:.4rem">
       <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}"/>
@@ -47,7 +47,7 @@
               </select>
               <button class="btn btn-primary btn-sm">Assign</button>
             </form>
-            <span th:unless="${order.status.name() == 'PREPARING' and order.deliveryPartner == null}"
+            <span th:unless="${order.status.name() == 'PREPARING' and order.payment != null and order.payment.verifyPayment()}"
                   style="color:var(--text-muted);font-size:.85rem">—</span>
           </td>
         </tr>

@@ -32,7 +32,7 @@
 
 <div class="container">
   <a th:href="@{/customer/restaurants}" class="btn btn-outline btn-sm" style="margin-bottom:1rem">← Back</a>
-  <div th:if="${param.error}" class="alert alert-danger">Something went wrong. Please try again.</div>
+  <div th:if="${cartError}" class="alert alert-danger" th:text="${cartError}"></div>
 
   <div class="grid-2">
     <!-- Menu items -->

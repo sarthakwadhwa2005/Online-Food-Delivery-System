@@ -39,14 +39,12 @@ public class DeliveryPartnerController {
         return "delivery/requests";
     }
 
-    @Transactional
     @PostMapping("/order/{id}/accept")
     public String acceptTask(@PathVariable Long id, @AuthenticationPrincipal UserDetails ud) {
         orderService.acceptDeliveryTask(id, getPartner(ud));
         return "redirect:/delivery/dashboard?accepted=true";
     }
 
-    @Transactional
     @PostMapping("/order/{id}/deliver")
     public String deliverOrder(@PathVariable Long id, @AuthenticationPrincipal UserDetails ud) {
         DeliveryPartner partner = getPartner(ud);

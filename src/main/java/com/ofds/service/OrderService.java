@@ -2,12 +2,14 @@ package com.ofds.service;
 
 import com.ofds.model.*;
 import com.ofds.pattern.builder.OrderBuilder;
-import com.ofds.pattern.factory.PaymentFactory;
 import com.ofds.pattern.observer.OrderNotifier;
 import com.ofds.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import static org.springframework.http.HttpStatus.CONFLICT;
+import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 import java.util.List;
 
@@ -19,7 +21,6 @@ public class OrderService {
     @Autowired private PaymentRepository paymentRepository;
     @Autowired private MenuItemRepository menuItemRepository;
     @Autowired private DeliveryPartnerRepository deliveryPartnerRepository;
-    @Autowired private PaymentFactory paymentFactory;
     @Autowired private OrderNotifier orderNotifier;
 
     @Transactional
@@ -37,7 +38,7 @@ public class OrderService {
         OrderBuilder builder = new OrderBuilder().forCustomer(customer).fromRestaurant(restaurant);
         for (int i = 0; i < itemIds.size(); i++) {
             MenuItem item = menuItemRepository.findById(itemIds.get(i))
-                    .orElseThrow(() -> new RuntimeException("Menu item not found"));
+                    .orElseThrow(() -> new IllegalArgumentException("Menu item not found."));
             if (!item.isAvailability() || item.getRestaurant() == null
                     || !item.getRestaurant().getRestaurantId().equals(restaurantId)
                     || quantities.get(i) == null || quantities.get(i) <= 0) {
@@ -51,16 +52,13 @@ public class OrderService {
         Payment payment = new Payment(order, paymentMethod, order.getTotalAmount());
         paymentRepository.save(payment);
         order.setPayment(payment);
-        Order saved = orderRepository.save(order);
-        orderNotifier.notifyObservers(saved);
-        return saved;
+        return orderRepository.save(order);
     }
 
     @Transactional
     public Order cancelOrder(Long orderId) {
-        Order order = getById(orderId);
-        if (order.getStatus() != OrderStatus.PLACED)
-            throw new IllegalStateException("Only placed orders can be cancelled.");
+        Order order = lockOrder(orderId);
+        requireStatus(order, OrderStatus.PLACED);
         order.updateStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);
         orderNotifier.notifyObservers(saved);
@@ -74,17 +72,19 @@ public class OrderService {
     }
 
     public List<Order> getOrdersByRestaurant(Restaurant restaurant) {
-        return orderRepository.findByRestaurant(restaurant);
+        return orderRepository.findByRestaurant(restaurant).stream().filter(this::isPaid).toList();
     }
 
     public List<Order> getPendingOrdersByRestaurant(Restaurant restaurant) {
-        return orderRepository.findByRestaurantAndStatus(restaurant, OrderStatus.PLACED);
+        return orderRepository.findByRestaurantAndStatus(restaurant, OrderStatus.PLACED)
+                .stream().filter(this::isPaid).toList();
     }
 
     @Transactional
     public Order acceptOrder(Long orderId) {
-        Order order = getById(orderId);
+        Order order = lockOrder(orderId);
         requireStatus(order, OrderStatus.PLACED);
+        requirePaid(order);
         order.updateStatus(OrderStatus.PREPARING);
         Order saved = orderRepository.save(order);
         orderNotifier.notifyObservers(saved);
@@ -93,16 +93,12 @@ public class OrderService {
 
     @Transactional
     public Order updatePreparationStatus(Long orderId, OrderStatus status) {
-        Order order = getById(orderId);
-        if (status != OrderStatus.PREPARING && status != OrderStatus.OUT_FOR_DELIVERY
-                && status != OrderStatus.CANCELLED) {
-            throw new IllegalArgumentException("Invalid restaurant order status.");
+        Order order = lockOrder(orderId);
+        if (status != OrderStatus.PREPARING && status != OrderStatus.CANCELLED) {
+            throw new ResponseStatusException(CONFLICT, "Invalid restaurant order status.");
         }
-        if (status == OrderStatus.PREPARING) requireStatus(order, OrderStatus.PLACED);
-        if (status == OrderStatus.OUT_FOR_DELIVERY) requireStatus(order, OrderStatus.PREPARING);
-        if (status == OrderStatus.CANCELLED && order.getStatus() != OrderStatus.PLACED) {
-            throw new IllegalStateException("Only placed orders can be cancelled.");
-        }
+        requireStatus(order, OrderStatus.PLACED);
+        requirePaid(order);
         order.updateStatus(status);
         Order saved = orderRepository.save(order);
         orderNotifier.notifyObservers(saved);
@@ -110,15 +106,22 @@ public class OrderService {
     }
 
     public List<Order> getDeliveryRequests() {
-        return orderRepository.findByStatus(OrderStatus.PREPARING);
+        return orderRepository.findByStatus(OrderStatus.PREPARING).stream()
+                .filter(order -> isPaid(order) && order.getDeliveryPartner() == null).toList();
     }
 
     @Transactional
     public Order acceptDeliveryTask(Long orderId, DeliveryPartner partner) {
-        Order order = getById(orderId);
+        return dispatch(orderId, partner.getUserId());
+    }
+
+    private Order dispatch(Long orderId, Long partnerId) {
+        Order order = lockOrder(orderId);
         requireStatus(order, OrderStatus.PREPARING);
+        requirePaid(order);
+        DeliveryPartner partner = lockPartner(partnerId);
         if (!partner.isAvailabilityStatus()) {
-            throw new IllegalStateException("Delivery partner is not available.");
+            throw new ResponseStatusException(CONFLICT, "Delivery partner is not available.");
         }
         order.setDeliveryPartner(partner);
         partner.setAvailabilityStatus(false);
@@ -131,12 +134,13 @@ public class OrderService {
 
     @Transactional
     public Order deliverOrder(Long orderId, DeliveryPartner partner) {
-        Order order = getById(orderId);
+        Order order = lockOrder(orderId);
         requireStatus(order, OrderStatus.OUT_FOR_DELIVERY);
         if (order.getDeliveryPartner() == null
                 || !order.getDeliveryPartner().getUserId().equals(partner.getUserId())) {
-            throw new IllegalArgumentException("Order is not assigned to this delivery partner.");
+            throw new org.springframework.security.access.AccessDeniedException("Order is not assigned to this delivery partner.");
         }
+        partner = lockPartner(partner.getUserId());
         partner.setAvailabilityStatus(true);
         deliveryPartnerRepository.save(partner);
         order.updateStatus(OrderStatus.DELIVERED);
@@ -153,11 +157,29 @@ public class OrderService {
 
     @Transactional
     public Order assignDeliveryPartner(Long orderId, Long partnerId) {
-        Order order = getById(orderId);
-        DeliveryPartner partner = deliveryPartnerRepository.findById(partnerId)
-                .orElseThrow(() -> new RuntimeException("Delivery partner not found"));
-        order.setDeliveryPartner(partner);
-        return orderRepository.save(order);
+        return dispatch(orderId, partnerId);
+    }
+
+    public Order lockOrder(Long id) {
+        orderRepository.lockOrder(id)
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Order not found."));
+        return getById(id);
+    }
+
+    private DeliveryPartner lockPartner(Long id) {
+        deliveryPartnerRepository.lockPartner(id)
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Delivery partner not found."));
+        return deliveryPartnerRepository.findById(id).orElseThrow();
+    }
+
+    private boolean isPaid(Order order) {
+        return order.getPayment() != null && order.getPayment().verifyPayment();
+    }
+
+    private void requirePaid(Order order) {
+        if (!isPaid(order)) {
+            throw new ResponseStatusException(CONFLICT, "Payment must be completed first.");
+        }
     }
 
     public Order getById(Long id) {
@@ -185,7 +207,7 @@ public class OrderService {
 
     private void requireStatus(Order order, OrderStatus expected) {
         if (order.getStatus() != expected) {
-            throw new IllegalStateException("Order must be " + expected + ".");
+            throw new ResponseStatusException(CONFLICT, "Order must be " + expected + ".");
         }
     }
 }

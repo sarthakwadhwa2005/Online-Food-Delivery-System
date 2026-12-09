@@ -2,6 +2,7 @@ package com.ofds.controller;
 
 import com.ofds.model.VehicleType;
 import com.ofds.service.UserService;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -44,12 +45,16 @@ public class AuthController {
                 case "RESTAURANT_OWNER" -> userService.registerOwner(name, email, phone, password);
                 case "DELIVERY_PARTNER" -> userService.registerDeliveryPartner(name, email, phone, password,
                                                 vehicleType != null ? vehicleType : VehicleType.BIKE);
+                default -> throw new IllegalArgumentException("Select a valid registration role.");
             }
             return "redirect:/login?registered=true";
-        } catch (Exception e) {
+        } catch (DataIntegrityViolationException e) {
+            model.addAttribute("error", userService.findByEmail(email).isPresent()
+                    ? "An account with this email already exists." : "Could not create the account with these details.");
+        } catch (IllegalArgumentException e) {
             model.addAttribute("error", e.getMessage());
-            model.addAttribute("vehicleTypes", VehicleType.values());
-            return "auth/register";
         }
+        model.addAttribute("vehicleTypes", VehicleType.values());
+        return "auth/register";
     }
 }

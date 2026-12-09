@@ -150,13 +150,15 @@ body { background: #f0f2f5; }
     <!-- Payment body -->
     <div class="pay-body">
 
-      <!-- Method tabs -->
       <div class="method-tabs">
-        <div class="method-tab active" onclick="switchTab('card',this)">💳 Card</div>
-        <div class="method-tab" onclick="switchTab('upi',this)">📱 UPI</div>
-        <div class="method-tab" onclick="switchTab('wallet',this)">👛 Wallet</div>
-        <div class="method-tab" onclick="switchTab('netbanking',this)">🏦 Net Banking</div>
+        <div class="method-tab active" th:switch="${paymentMethod.name()}">
+          <span th:case="'UPI'">📱 UPI</span>
+          <span th:case="'WALLET'">👛 Wallet</span>
+          <span th:case="'DEBIT_CARD'">💳 Debit Card</span>
+          <span th:case="'CREDIT_CARD'">💳 Credit Card</span>
+        </div>
       </div>
+      <p>Simulated payment. Use fake details only.</p>
 
       <!-- Main form area -->
       <div id="mainForm">
@@ -308,19 +310,16 @@ const ORDER_ID      = /*[[${order.orderId}]]*/ 0;
 const ORDER_AMOUNT  = /*[[${order.totalAmount}]]*/ 0;
 const REST_NAME     = /*[[${order.restaurant.name}]]*/ '';
 const PAYMENT_METHOD = /*[[${paymentMethod}]]*/ 'UPI';
+const CSRF_HEADER = /*[[${_csrf.headerName}]]*/ '';
+const CSRF_TOKEN = /*[[${_csrf.token}]]*/ '';
 
-let activeTab    = 'card';
+const activeTab = {UPI: 'upi', WALLET: 'wallet', CREDIT_CARD: 'card', DEBIT_CARD: 'card'}[PAYMENT_METHOD];
 let selectedUpi  = '';
 let selectedWal  = '';
 
-/* ── Tab switching ── */
-function switchTab(tab, el) {
-  activeTab = tab;
-  document.querySelectorAll('.method-panel').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.method-tab').forEach(t => t.classList.remove('active'));
-  document.getElementById('panel-' + tab).classList.add('active');
-  el.classList.add('active');
-}
+document.querySelectorAll('.method-panel').forEach(panel => {
+  panel.classList.toggle('active', panel.id === 'panel-' + activeTab);
+});
 
 /* ── Card formatting ── */
 function formatCard(input) {
@@ -429,10 +428,18 @@ async function processPayment() {
     cardOrUpiInput: getInput()
   });
   try {
-    const res  = await fetch('/payment/process', { method: 'POST', body: formData });
-    return await res.json();
+    const res = await fetch(/*[[@{/payment/process}]]*/ '/payment/process', {
+      method: 'POST',
+      headers: { [CSRF_HEADER]: CSRF_TOKEN },
+      body: formData
+    });
+    const result = await res.json();
+    if (!res.ok) {
+      return { status: 'failed', httpStatus: res.status };
+    }
+    return result;
   } catch(e) {
-    return { status: 'failed', orderId: ORDER_ID, txnId: 'ERR' };
+    return { status: 'failed', httpStatus: 0 };
   }
 }
 
@@ -452,9 +459,9 @@ function showResult(data) {
         <div class="result-title" style="color:#38a169">Payment Successful!</div>
         <div class="result-sub">Your order has been placed.</div>
         <div class="txn-box">
-          <div class="txn-row"><span class="key">Transaction ID</span><span class="val">${data.txnId}</span></div>
+          <div class="txn-row"><span class="key">Transaction ID</span><span class="val" id="resultTxn"></span></div>
           <div class="txn-row"><span class="key">Amount</span><span class="val">₹${ORDER_AMOUNT.toFixed(2)}</span></div>
-          <div class="txn-row"><span class="key">Restaurant</span><span class="val">${REST_NAME}</span></div>
+          <div class="txn-row"><span class="key">Restaurant</span><span class="val" id="resultRestaurant"></span></div>
           <div class="txn-row"><span class="key">Order ID</span><span class="val">#${ORDER_ID}</span></div>
           <div class="txn-row"><span class="key">Date & Time</span><span class="val">${now}</span></div>
           <div class="txn-row"><span class="key">Status</span><span class="val" style="color:#38a169">✓ COMPLETED</span></div>
@@ -466,6 +473,7 @@ function showResult(data) {
           A confirmation has been recorded for this transaction.
         </div>
       </div>`;
+    document.getElementById('resultRestaurant').textContent = REST_NAME;
   } else {
     screen.innerHTML = `
       <div style="text-align:center;padding:1rem 0">
@@ -473,9 +481,9 @@ function showResult(data) {
         <div class="result-title" style="color:#e53e3e">Payment Failed</div>
         <div class="result-sub">Your transaction could not be completed.</div>
         <div class="txn-box">
-          <div class="txn-row"><span class="key">Transaction ID</span><span class="val">${data.txnId}</span></div>
+          <div class="txn-row"><span class="key">Transaction ID</span><span class="val" id="resultTxn"></span></div>
           <div class="txn-row"><span class="key">Amount</span><span class="val">₹${ORDER_AMOUNT.toFixed(2)}</span></div>
-          <div class="txn-row"><span class="key">Reason</span><span class="val" style="color:#e53e3e">Transaction declined</span></div>
+          <div class="txn-row"><span class="key">Reason</span><span class="val" id="failureReason" style="color:#e53e3e"></span></div>
           <div class="txn-row"><span class="key">Status</span><span class="val" style="color:#e53e3e">✗ FAILED</span></div>
         </div>
         <button class="pay-btn" onclick="retryPayment()" style="background:#2d3748">
@@ -485,7 +493,13 @@ function showResult(data) {
           Back to Orders
         </a>
       </div>`;
+    document.getElementById('failureReason').textContent = data.httpStatus === undefined
+      ? 'Transaction declined'
+      : data.httpStatus === 403
+        ? 'Your session may have expired. Sign in again and reopen the order.'
+        : 'Payment could not be confirmed. Check the order before retrying.';
   }
+  document.getElementById('resultTxn').textContent = data.txnId || '—';
 }
 
 function retryPayment() {

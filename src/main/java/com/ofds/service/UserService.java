@@ -22,27 +22,33 @@ public class UserService {
 
     @Transactional
     public Customer registerCustomer(String name, String email, String phone, String password, String address) {
-        if (userRepository.existsByEmail(email)) return customerRepository.findByEmail(email).orElseThrow();
+        requireNewEmail(email);
         Customer c = new Customer(name, email, phone, passwordEncoder.encode(password), address);
         return customerRepository.save(c);
     }
 
     @Transactional
     public RestaurantOwner registerOwner(String name, String email, String phone, String password) {
-        if (userRepository.existsByEmail(email)) return ownerRepository.findByEmail(email).orElseThrow();
+        requireNewEmail(email);
         RestaurantOwner o = new RestaurantOwner(name, email, phone, passwordEncoder.encode(password));
         return ownerRepository.save(o);
     }
 
     @Transactional
     public DeliveryPartner registerDeliveryPartner(String name, String email, String phone, String password, VehicleType vehicleType) {
-        if (userRepository.existsByEmail(email)) return deliveryPartnerRepository.findByEmail(email).orElseThrow();
+        requireNewEmail(email);
         DeliveryPartner dp = new DeliveryPartner(name, email, phone, passwordEncoder.encode(password), vehicleType);
         return deliveryPartnerRepository.save(dp);
     }
 
     @Transactional
     public String encodePassword(String raw) { return passwordEncoder.encode(raw); }
+
+    private void requireNewEmail(String email) {
+        if (userRepository.existsByEmail(email)) {
+            throw new IllegalArgumentException("An account with this email already exists.");
+        }
+    }
 
     @Transactional
     public Admin saveAdmin(Admin admin) { return adminRepository.save(admin); }

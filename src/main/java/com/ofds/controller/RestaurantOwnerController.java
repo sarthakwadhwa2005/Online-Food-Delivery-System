@@ -104,11 +104,9 @@ public class RestaurantOwnerController {
         model.addAttribute("owner", owner);
         model.addAttribute("restaurant", restaurant);
         model.addAttribute("orders", orderService.getOrdersByRestaurant(restaurant));
-        model.addAttribute("statuses", OrderStatus.values());
         return "restaurant/orders";
     }
 
-    @Transactional
     @PostMapping("/order/{id}/accept")
     public String acceptOrder(@PathVariable Long id, @RequestParam Long restaurantId,
                               @AuthenticationPrincipal UserDetails ud) {
@@ -120,7 +118,6 @@ public class RestaurantOwnerController {
         return "redirect:/owner/restaurant/" + restaurantId + "/orders?accepted=true";
     }
 
-    @Transactional
     @PostMapping("/order/{id}/status")
     public String updateStatus(@PathVariable Long id,
                                @RequestParam OrderStatus status,
